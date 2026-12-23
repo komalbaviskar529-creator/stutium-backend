@@ -1,0 +1,412 @@
+// Stutium ER diagram v1 (Day 4): users, catalog, pricing, delivery, cart, coupons
+// Paste into https://dbdiagram.io to see the diagram.
+// Rules: every table has id BIGINT, created_at, updated_at. Money is whole paise (INT). Never FLOAT.
+// Day 5 adds: orders, order_items, order_item_addons, order_status_history, invoices, payments,
+//             artwork_proofs, email_logs, enquiries, newsletter_subscribers.
+
+Project stutium {
+  database_type: 'MySQL'
+  Note: 'Stutium backend, design v1 (first half)'
+}
+
+Enum user_role {
+  customer
+  admin
+}
+Enum user_status {
+  active
+  blocked
+}
+Enum fulfilment_type {
+  ready_stock
+  made_to_order
+}
+Enum addon_type {
+  gift_wrap
+  message_card
+  other
+}
+Enum file_status {
+  temp
+  attached
+  deleted
+}
+Enum file_purpose {
+  artwork
+  proof
+}
+
+// ============================== AUTH ==============================
+
+Table users {
+  id bigint [pk, increment]
+  email varchar(255) [not null, unique]
+  phone varchar(15) [unique, note: 'optional']
+  name varchar(120) [not null]
+  password_hash char(60) [not null, note: 'bcrypt hash only. Never the password']
+  role user_role [not null, default: 'customer']
+  status user_status [not null, default: 'active']
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+}
+
+Table password_reset_tokens {
+  id bigint [pk, increment]
+  user_id bigint [not null, ref: > users.id]
+  token_hash char(64) [not null, unique, note: 'store a hash of the emailed token']
+  expires_at timestamp [not null]
+  used_at timestamp [note: 'null until used']
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+  Indexes { user_id }
+}
+
+Table refresh_tokens {
+  id bigint [pk, increment]
+  user_id bigint [not null, ref: > users.id]
+  token_hash char(64) [not null, unique]
+  expires_at timestamp [not null]
+  revoked_at timestamp
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+  Indexes { user_id }
+}
+
+// ============================ ADDRESSES ============================
+
+Table addresses {
+  id bigint [pk, increment]
+  user_id bigint [not null, ref: > users.id]
+  recipient_name varchar(120) [not null]
+  phone varchar(15) [not null]
+  line1 varchar(200) [not null]
+  line2 varchar(200)
+  landmark varchar(120)
+  city varchar(80) [not null]
+  state varchar(80) [not null, note: 'decides CGST+SGST or IGST on the invoice']
+  pincode char(6) [not null]
+  is_default boolean [not null, default: false]
+  company_name varchar(150) [note: 'billing only, optional']
+  gstin char(15) [note: 'billing only, optional. Format-checked, not verified']
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+  Indexes {
+    user_id
+    pincode
+  }
+}
+
+// ============================= CATALOG =============================
+
+Table categories {
+  id bigint [pk, increment]
+  parent_id bigint [ref: > categories.id, note: 'null = top level. Mugs sits under Corporate gifts']
+  name varchar(100) [not null]
+  slug varchar(120) [not null, unique]
+  sort_order int [not null, default: 0]
+  is_active boolean [not null, default: true]
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+  Indexes {
+    parent_id
+    (parent_id, name) [unique]
+  }
+}
+
+Table occasions {
+  id bigint [pk, increment]
+  name varchar(80) [not null, unique]
+  slug varchar(100) [not null, unique]
+  sort_order int [not null, default: 0]
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+}
+
+Table recipients {
+  id bigint [pk, increment]
+  name varchar(80) [not null, unique]
+  slug varchar(100) [not null, unique]
+  sort_order int [not null, default: 0]
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+}
+
+Table products {
+  id bigint [pk, increment]
+  category_id bigint [not null, ref: > categories.id]
+  tax_rate_id bigint [not null, ref: > tax_rates.id]
+  name varchar(200) [not null]
+  slug varchar(220) [not null, unique]
+  description text
+  fulfilment fulfilment_type [not null, note: 'ready_stock has a stock count. made_to_order is personalised and has a lead time']
+  from_price_paise int [note: 'cached lowest tier price for the Category page sort. Source of truth is price_tiers']
+  is_featured boolean [not null, default: false, note: 'Home page Featured gifts']
+  is_active boolean [not null, default: true]
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+  Indexes {
+    (category_id, is_active, from_price_paise) [name: 'ix_products_category_price']
+    (category_id, is_active, created_at) [name: 'ix_products_category_newest']
+    (is_featured, is_active)
+    tax_rate_id
+  }
+}
+
+Table product_images {
+  id bigint [pk, increment]
+  product_id bigint [not null, ref: > products.id]
+  storage_key varchar(300) [not null, note: 'path in object storage, not the file']
+  alt_text varchar(200)
+  sort_order int [not null, default: 0]
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+  Indexes { product_id }
+}
+
+Table variants {
+  id bigint [pk, increment]
+  product_id bigint [not null, ref: > products.id]
+  sku varchar(60) [not null, unique]
+  colour varchar(40)
+  size varchar(40)
+  stock_qty int [note: 'null for made_to_order products']
+  is_active boolean [not null, default: true]
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+  Indexes {
+    product_id
+    (product_id, colour, size) [unique]
+  }
+}
+
+Table product_occasions {
+  id bigint [pk, increment]
+  product_id bigint [not null, ref: > products.id]
+  occasion_id bigint [not null, ref: > occasions.id]
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+  Indexes {
+    (product_id, occasion_id) [unique]
+    occasion_id
+  }
+}
+
+Table product_recipients {
+  id bigint [pk, increment]
+  product_id bigint [not null, ref: > products.id]
+  recipient_id bigint [not null, ref: > recipients.id]
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+  Indexes {
+    (product_id, recipient_id) [unique]
+    recipient_id
+  }
+}
+
+Table addons {
+  id bigint [pk, increment]
+  name varchar(100) [not null]
+  type addon_type [not null]
+  price_paise int [not null, default: 0]
+  needs_text boolean [not null, default: false, note: 'true for message cards']
+  is_active boolean [not null, default: true]
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+}
+
+Table product_addons {
+  id bigint [pk, increment]
+  product_id bigint [not null, ref: > products.id]
+  addon_id bigint [not null, ref: > addons.id]
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+  Indexes {
+    (product_id, addon_id) [unique]
+    addon_id
+  }
+}
+
+// ============================= PRICING =============================
+
+Table price_tiers {
+  id bigint [pk, increment]
+  variant_id bigint [not null, ref: > variants.id]
+  min_qty int [not null, note: 'e.g. 100']
+  max_qty int [note: 'null = no upper limit']
+  unit_price_paise int [not null, note: '16900 = Rs 169.00']
+  mrp_paise int [not null]
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+  Indexes {
+    (variant_id, min_qty) [unique]
+  }
+}
+
+Table tax_rates {
+  id bigint [pk, increment]
+  name varchar(60) [not null, unique, note: 'GST 18%']
+  rate_bps int [not null, note: 'basis points: 1800 = 18.00%']
+  hsn_code varchar(10)
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+}
+
+// ============================= DELIVERY ============================
+
+Table pincodes {
+  id bigint [pk, increment]
+  pincode char(6) [not null, unique]
+  city varchar(80) [not null]
+  state varchar(80) [not null]
+  is_serviceable boolean [not null, default: true]
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+}
+
+Table delivery_slots {
+  id bigint [pk, increment]
+  code varchar(30) [not null, unique, note: 'STANDARD, SAME_DAY, MIDNIGHT']
+  name varchar(80) [not null]
+  charge_paise int [not null, default: 0]
+  is_same_day boolean [not null, default: false]
+  cutoff_time time [note: 'same-day slot: 12:00']
+  is_active boolean [not null, default: true]
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+}
+
+Table pincode_slots {
+  id bigint [pk, increment]
+  pincode_id bigint [not null, ref: > pincodes.id]
+  slot_id bigint [not null, ref: > delivery_slots.id]
+  charge_override_paise int [note: 'null = use the slot charge']
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+  Indexes {
+    (pincode_id, slot_id) [unique]
+    slot_id
+  }
+}
+
+Table delivery_rules {
+  id bigint [pk, increment]
+  fulfilment fulfilment_type [not null, unique, note: 'one rule row per product type']
+  lead_working_days int [not null, note: 'made_to_order = 2']
+  same_day_allowed boolean [not null, default: false]
+  skip_sundays boolean [not null, default: true, note: 'production days']
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+}
+
+Table holidays {
+  id bigint [pk, increment]
+  holiday_date date [not null, unique]
+  name varchar(100) [not null]
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+}
+
+// ============================= UPLOADS =============================
+
+Table uploaded_files {
+  id bigint [pk, increment]
+  owner_user_id bigint [ref: > users.id, note: 'null for a guest upload']
+  owner_session_token varchar(64) [note: 'guest cart token, null for logged-in users']
+  storage_key varchar(300) [not null, unique, note: 'object storage path. The file is not in MySQL']
+  original_name varchar(255) [not null]
+  mime_type varchar(100) [not null]
+  size_bytes bigint [not null]
+  purpose file_purpose [not null]
+  status file_status [not null, default: 'temp', note: 'temp until an order is placed, then attached']
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+  Indexes {
+    owner_user_id
+    (status, created_at) [name: 'ix_files_cleanup']
+  }
+}
+
+// =============================== COUPONS ===========================
+
+Table coupons {
+  id bigint [pk, increment]
+  code varchar(40) [not null, unique]
+  description varchar(200)
+  percent_off int [note: 'use this OR flat_off_paise']
+  flat_off_paise int
+  max_discount_paise int
+  min_qty int
+  min_order_paise int
+  starts_at timestamp [not null]
+  ends_at timestamp [not null]
+  total_use_limit int [note: 'null = unlimited']
+  per_user_limit int [note: 'null = unlimited']
+  used_count int [not null, default: 0, note: 'raised atomically when an order is placed']
+  is_active boolean [not null, default: true]
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+  Indexes { (is_active, ends_at) }
+}
+
+Table coupon_usages {
+  id bigint [pk, increment]
+  coupon_id bigint [not null, ref: > coupons.id]
+  user_id bigint [not null, ref: > users.id]
+  order_id bigint [not null, note: 'FK to orders is added on Day 5']
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+  Indexes {
+    (coupon_id, order_id) [unique]
+    (coupon_id, user_id)
+    user_id
+  }
+}
+
+// ================================ CART =============================
+
+Table carts {
+  id bigint [pk, increment]
+  user_id bigint [unique, ref: - users.id, note: 'null for a guest cart. One cart per user']
+  session_token varchar(64) [unique, note: 'guest cart token']
+  coupon_id bigint [ref: > coupons.id, note: 'at most one coupon per cart']
+  delivery_pincode char(6)
+  delivery_date date
+  delivery_slot_id bigint [ref: > delivery_slots.id]
+  last_activity_at timestamp [not null, default: `now()`, note: 'for the old-guest-cart cleanup job']
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+  Indexes {
+    coupon_id
+    delivery_slot_id
+    last_activity_at
+  }
+}
+
+Table cart_items {
+  id bigint [pk, increment]
+  cart_id bigint [not null, ref: > carts.id]
+  variant_id bigint [not null, ref: > variants.id]
+  quantity int [not null]
+  artwork_file_id bigint [ref: > uploaded_files.id]
+  personal_message text [note: 'printed on the product. Not the message card']
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+  Indexes {
+    cart_id
+    variant_id
+    artwork_file_id
+  }
+}
+
+Table cart_item_addons {
+  id bigint [pk, increment]
+  cart_item_id bigint [not null, ref: > cart_items.id]
+  addon_id bigint [not null, ref: > addons.id]
+  message text [note: 'message card text']
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+  Indexes {
+    (cart_item_id, addon_id) [unique]
+    addon_id
+  }
+}
