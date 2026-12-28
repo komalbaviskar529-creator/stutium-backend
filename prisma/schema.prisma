@@ -1,0 +1,872 @@
+// Stutium backend: schema.prisma (v2, complete)
+// Generated from er-diagram-v2.dbml, then checked with `prisma validate`. 38 models.
+// Money is whole paise (Int). Every model has id (BigInt), createdAt, updatedAt.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+
+}
+
+enum UserRole {
+  customer
+  admin
+}
+
+enum UserStatus {
+  active
+  blocked
+}
+
+enum FulfilmentType {
+  ready_stock
+  made_to_order
+}
+
+enum AddonType {
+  gift_wrap
+  message_card
+  other
+}
+
+enum FileStatus {
+  temp
+  attached
+  deleted
+}
+
+enum FilePurpose {
+  artwork
+  proof
+}
+
+enum OrderStatus {
+  pending_payment
+  paid
+  proof_pending
+  proof_approved
+  printing
+  dispatched
+  delivered
+  cancelled
+}
+
+enum PaymentStatus {
+  created
+  success
+  failed
+  refunded
+}
+
+enum ProofStatus {
+  sent
+  approved
+  changes_requested
+}
+
+enum EmailStatus {
+  queued
+  sent
+  failed
+}
+
+enum EnquiryStatus {
+  open
+  handled
+}
+
+enum SubscriberStatus {
+  subscribed
+  unsubscribed
+  bounced
+}
+
+/// Module: Auth
+model User {
+  id BigInt @id @default(autoincrement())
+  email String @unique @db.VarChar(255)
+  /// optional
+  phone String? @unique @db.VarChar(15)
+  name String @db.VarChar(120)
+  /// bcrypt hash only. Never the password
+  passwordHash String @db.Char(60) @map("password_hash")
+  role UserRole @default(customer)
+  status UserStatus @default(active)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  addresses Address[]
+  couponUsages CouponUsage[]
+  orders Order[]
+  orderStatusHistory OrderStatusHistory[]
+  artworkProofs ArtworkProof[]
+  emailLogs EmailLog[]
+  enquiriesAsUser Enquiry[] @relation("Enquiry_user")
+  enquiriesAsHandledbyuser Enquiry[] @relation("Enquiry_handledByUser")
+  passwordResetTokens PasswordResetToken[]
+  refreshTokens RefreshToken[]
+  uploadedFiles UploadedFile[]
+  cart Cart?
+  @@map("users")
+}
+
+/// Module: Auth
+model PasswordResetToken {
+  id BigInt @id @default(autoincrement())
+  userId BigInt @map("user_id")
+  /// store a hash of the emailed token
+  tokenHash String @unique @db.Char(64) @map("token_hash")
+  expiresAt DateTime @map("expires_at")
+  /// null until used
+  usedAt DateTime? @map("used_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+/// Module: Auth
+model RefreshToken {
+  id BigInt @id @default(autoincrement())
+  userId BigInt @map("user_id")
+  tokenHash String @unique @db.Char(64) @map("token_hash")
+  expiresAt DateTime @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+/// Module: Addresses
+model Address {
+  id BigInt @id @default(autoincrement())
+  userId BigInt @map("user_id")
+  recipientName String @db.VarChar(120) @map("recipient_name")
+  phone String @db.VarChar(15)
+  line1 String @db.VarChar(200)
+  line2 String? @db.VarChar(200)
+  landmark String? @db.VarChar(120)
+  city String @db.VarChar(80)
+  /// decides CGST+SGST or IGST on the invoice
+  state String @db.VarChar(80)
+  pincode String @db.Char(6)
+  isDefault Boolean @default(false) @map("is_default")
+  /// billing only, optional
+  companyName String? @db.VarChar(150) @map("company_name")
+  /// billing only, optional. Format-checked, not verified
+  gstin String? @db.Char(15)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  orders Order[]
+  @@index([userId])
+  @@index([pincode])
+  @@map("addresses")
+}
+
+/// Module: Catalog
+model Category {
+  id BigInt @id @default(autoincrement())
+  /// null = top level. Mugs sits under Corporate gifts
+  parentId BigInt? @map("parent_id")
+  name String @db.VarChar(100)
+  slug String @unique @db.VarChar(120)
+  sortOrder Int @default(0) @map("sort_order")
+  isActive Boolean @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  parent Category? @relation("Category_parent", fields: [parentId], references: [id], onDelete: Restrict)
+  children Category[] @relation("Category_parent")
+  products Product[]
+  orderItems OrderItem[]
+  @@index([parentId])
+  @@unique([parentId, name])
+  @@map("categories")
+}
+
+/// Module: Catalog
+model Occasion {
+  id BigInt @id @default(autoincrement())
+  name String @unique @db.VarChar(80)
+  slug String @unique @db.VarChar(100)
+  sortOrder Int @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  productOccasions ProductOccasion[]
+  @@map("occasions")
+}
+
+/// Module: Catalog
+model Recipient {
+  id BigInt @id @default(autoincrement())
+  name String @unique @db.VarChar(80)
+  slug String @unique @db.VarChar(100)
+  sortOrder Int @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  productRecipients ProductRecipient[]
+  @@map("recipients")
+}
+
+/// Module: Catalog
+model Product {
+  id BigInt @id @default(autoincrement())
+  categoryId BigInt @map("category_id")
+  taxRateId BigInt @map("tax_rate_id")
+  name String @db.VarChar(200)
+  slug String @unique @db.VarChar(220)
+  description String? @db.Text
+  /// ready_stock has a stock count. made_to_order is personalised and has a lead time
+  fulfilment FulfilmentType
+  /// cached lowest tier price for the Category page sort. Source of truth is price_tiers
+  fromPricePaise Int? @map("from_price_paise")
+  /// Home page Featured gifts
+  isFeatured Boolean @default(false) @map("is_featured")
+  isActive Boolean @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  taxRate TaxRate @relation(fields: [taxRateId], references: [id], onDelete: Restrict)
+  variants Variant[]
+  productOccasions ProductOccasion[]
+  productRecipients ProductRecipient[]
+  productAddons ProductAddon[]
+  productImages ProductImage[]
+  @@index([categoryId, isActive, fromPricePaise], map: "ix_products_category_price")
+  @@index([categoryId, isActive, createdAt], map: "ix_products_category_newest")
+  @@index([isFeatured, isActive])
+  @@index([taxRateId])
+  @@map("products")
+}
+
+/// Module: Catalog
+model ProductImage {
+  id BigInt @id @default(autoincrement())
+  productId BigInt @map("product_id")
+  /// path in object storage, not the file
+  storageKey String @db.VarChar(300) @map("storage_key")
+  altText String? @db.VarChar(200) @map("alt_text")
+  sortOrder Int @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  @@index([productId])
+  @@map("product_images")
+}
+
+/// Module: Catalog
+model Variant {
+  id BigInt @id @default(autoincrement())
+  productId BigInt @map("product_id")
+  sku String @unique @db.VarChar(60)
+  colour String? @db.VarChar(40)
+  size String? @db.VarChar(40)
+  /// null for made_to_order products
+  stockQty Int? @map("stock_qty")
+  isActive Boolean @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  priceTiers PriceTier[]
+  cartItems CartItem[]
+  orderItems OrderItem[]
+  @@index([productId])
+  @@unique([productId, colour, size])
+  @@map("variants")
+}
+
+/// Module: Catalog
+model ProductOccasion {
+  id BigInt @id @default(autoincrement())
+  productId BigInt @map("product_id")
+  occasionId BigInt @map("occasion_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  occasion Occasion @relation(fields: [occasionId], references: [id], onDelete: Restrict)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  @@unique([productId, occasionId])
+  @@index([occasionId])
+  @@map("product_occasions")
+}
+
+/// Module: Catalog
+model ProductRecipient {
+  id BigInt @id @default(autoincrement())
+  productId BigInt @map("product_id")
+  recipientId BigInt @map("recipient_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  recipient Recipient @relation(fields: [recipientId], references: [id], onDelete: Restrict)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  @@unique([productId, recipientId])
+  @@index([recipientId])
+  @@map("product_recipients")
+}
+
+/// Module: Catalog
+model Addon {
+  id BigInt @id @default(autoincrement())
+  name String @db.VarChar(100)
+  type AddonType
+  pricePaise Int @default(0) @map("price_paise")
+  /// true for message cards
+  needsText Boolean @default(false) @map("needs_text")
+  isActive Boolean @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  productAddons ProductAddon[]
+  cartItemAddons CartItemAddon[]
+  orderItemAddons OrderItemAddon[]
+  @@map("addons")
+}
+
+/// Module: Catalog
+model ProductAddon {
+  id BigInt @id @default(autoincrement())
+  productId BigInt @map("product_id")
+  addonId BigInt @map("addon_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  addon Addon @relation(fields: [addonId], references: [id], onDelete: Restrict)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  @@unique([productId, addonId])
+  @@index([addonId])
+  @@map("product_addons")
+}
+
+/// Module: Pricing
+model PriceTier {
+  id BigInt @id @default(autoincrement())
+  variantId BigInt @map("variant_id")
+  /// e.g. 100
+  minQty Int @map("min_qty")
+  /// null = no upper limit
+  maxQty Int? @map("max_qty")
+  /// 16900 = Rs 169.00
+  unitPricePaise Int @map("unit_price_paise")
+  mrpPaise Int @map("mrp_paise")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  variant Variant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  @@unique([variantId, minQty])
+  @@map("price_tiers")
+}
+
+/// Module: Pricing
+model TaxRate {
+  id BigInt @id @default(autoincrement())
+  /// GST 18%
+  name String @unique @db.VarChar(60)
+  /// basis points: 1800 = 18.00%
+  rateBps Int @map("rate_bps")
+  hsnCode String? @db.VarChar(10) @map("hsn_code")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  products Product[]
+  @@map("tax_rates")
+}
+
+/// Module: Delivery
+model Pincode {
+  id BigInt @id @default(autoincrement())
+  pincode String @unique @db.Char(6)
+  city String @db.VarChar(80)
+  state String @db.VarChar(80)
+  isServiceable Boolean @default(true) @map("is_serviceable")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  pincodeSlots PincodeSlot[]
+  @@map("pincodes")
+}
+
+/// Module: Delivery
+model DeliverySlot {
+  id BigInt @id @default(autoincrement())
+  /// STANDARD, SAME_DAY, MIDNIGHT
+  code String @unique @db.VarChar(30)
+  name String @db.VarChar(80)
+  chargePaise Int @default(0) @map("charge_paise")
+  isSameDay Boolean @default(false) @map("is_same_day")
+  /// same-day slot: 12:00
+  cutoffTime DateTime? @db.Time(0) @map("cutoff_time")
+  isActive Boolean @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  pincodeSlots PincodeSlot[]
+  orders Order[]
+  carts Cart[]
+  @@map("delivery_slots")
+}
+
+/// Module: Delivery
+model PincodeSlot {
+  id BigInt @id @default(autoincrement())
+  pincodeId BigInt @map("pincode_id")
+  slotId BigInt @map("slot_id")
+  /// null = use the slot charge
+  chargeOverridePaise Int? @map("charge_override_paise")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  pincode Pincode @relation(fields: [pincodeId], references: [id], onDelete: Restrict)
+  slot DeliverySlot @relation(fields: [slotId], references: [id], onDelete: Restrict)
+  @@unique([pincodeId, slotId])
+  @@index([slotId])
+  @@map("pincode_slots")
+}
+
+/// Module: Delivery
+model DeliveryRule {
+  id BigInt @id @default(autoincrement())
+  /// one rule row per product type
+  fulfilment FulfilmentType @unique
+  /// made_to_order = 2
+  leadWorkingDays Int @map("lead_working_days")
+  sameDayAllowed Boolean @default(false) @map("same_day_allowed")
+  /// production days
+  skipSundays Boolean @default(true) @map("skip_sundays")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  @@map("delivery_rules")
+}
+
+/// Module: Delivery
+model Holiday {
+  id BigInt @id @default(autoincrement())
+  holidayDate DateTime @unique @db.Date @map("holiday_date")
+  name String @db.VarChar(100)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  @@map("holidays")
+}
+
+/// Module: Uploads
+model UploadedFile {
+  id BigInt @id @default(autoincrement())
+  /// null for a guest upload
+  ownerUserId BigInt? @map("owner_user_id")
+  /// guest cart token, null for logged-in users
+  ownerSessionToken String? @db.VarChar(64) @map("owner_session_token")
+  /// object storage path. The file is not in MySQL
+  storageKey String @unique @db.VarChar(300) @map("storage_key")
+  originalName String @db.VarChar(255) @map("original_name")
+  mimeType String @db.VarChar(100) @map("mime_type")
+  sizeBytes BigInt @map("size_bytes")
+  purpose FilePurpose
+  /// temp until an order is placed, then attached
+  status FileStatus @default(temp)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  ownerUser User? @relation(fields: [ownerUserId], references: [id], onDelete: SetNull)
+  cartItems CartItem[]
+  orderItems OrderItem[]
+  artworkProofs ArtworkProof[]
+  @@index([ownerUserId])
+  @@index([status, createdAt], map: "ix_files_cleanup")
+  @@map("uploaded_files")
+}
+
+/// Module: Coupons
+model Coupon {
+  id BigInt @id @default(autoincrement())
+  code String @unique @db.VarChar(40)
+  description String? @db.VarChar(200)
+  /// use this OR flat_off_paise
+  percentOff Int? @map("percent_off")
+  flatOffPaise Int? @map("flat_off_paise")
+  maxDiscountPaise Int? @map("max_discount_paise")
+  minQty Int? @map("min_qty")
+  minOrderPaise Int? @map("min_order_paise")
+  startsAt DateTime @map("starts_at")
+  endsAt DateTime @map("ends_at")
+  /// null = unlimited
+  totalUseLimit Int? @map("total_use_limit")
+  /// null = unlimited
+  perUserLimit Int? @map("per_user_limit")
+  /// raised atomically when an order is placed
+  usedCount Int @default(0) @map("used_count")
+  isActive Boolean @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  couponUsages CouponUsage[]
+  orders Order[]
+  carts Cart[]
+  @@index([isActive, endsAt])
+  @@map("coupons")
+}
+
+/// Module: Coupons
+model CouponUsage {
+  id BigInt @id @default(autoincrement())
+  couponId BigInt @map("coupon_id")
+  userId BigInt @map("user_id")
+  orderId BigInt @map("order_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  coupon Coupon @relation(fields: [couponId], references: [id], onDelete: Restrict)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  @@unique([couponId, orderId])
+  @@index([couponId, userId])
+  @@index([userId])
+  @@index([orderId])
+  @@map("coupon_usages")
+}
+
+/// Module: Cart
+model Cart {
+  id BigInt @id @default(autoincrement())
+  /// null for a guest cart. One cart per user
+  userId BigInt? @unique @map("user_id")
+  /// guest cart token
+  sessionToken String? @unique @db.VarChar(64) @map("session_token")
+  /// at most one coupon per cart
+  couponId BigInt? @map("coupon_id")
+  deliveryPincode String? @db.Char(6) @map("delivery_pincode")
+  deliveryDate DateTime? @db.Date @map("delivery_date")
+  deliverySlotId BigInt? @map("delivery_slot_id")
+  /// for the old-guest-cart cleanup job
+  lastActivityAt DateTime @default(now()) @map("last_activity_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  coupon Coupon? @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  deliverySlot DeliverySlot? @relation(fields: [deliverySlotId], references: [id], onDelete: SetNull)
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cartItems CartItem[]
+  @@index([couponId])
+  @@index([deliverySlotId])
+  @@index([lastActivityAt])
+  @@map("carts")
+}
+
+/// Module: Cart
+model CartItem {
+  id BigInt @id @default(autoincrement())
+  cartId BigInt @map("cart_id")
+  variantId BigInt @map("variant_id")
+  quantity Int
+  artworkFileId BigInt? @map("artwork_file_id")
+  /// printed on the product. Not the message card
+  personalMessage String? @db.Text @map("personal_message")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  variant Variant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  cart Cart @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  artworkFile UploadedFile? @relation(fields: [artworkFileId], references: [id], onDelete: SetNull)
+  cartItemAddons CartItemAddon[]
+  @@index([cartId])
+  @@index([variantId])
+  @@index([artworkFileId])
+  @@map("cart_items")
+}
+
+/// Module: Cart
+model CartItemAddon {
+  id BigInt @id @default(autoincrement())
+  cartItemId BigInt @map("cart_item_id")
+  addonId BigInt @map("addon_id")
+  /// message card text
+  message String? @db.Text
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  addon Addon @relation(fields: [addonId], references: [id], onDelete: Restrict)
+  cartItem CartItem @relation(fields: [cartItemId], references: [id], onDelete: Cascade)
+  @@unique([cartItemId, addonId])
+  @@index([addonId])
+  @@map("cart_item_addons")
+}
+
+/// Module: Orders
+model OrderCounter {
+  id BigInt @id @default(autoincrement())
+  /// 2026-12. One row per month, used to build ST-2026-12-00031
+  monthKey String @unique @db.Char(7) @map("month_key")
+  /// raised atomically inside the order transaction
+  lastNumber Int @default(0) @map("last_number")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  @@map("order_counters")
+}
+
+/// Module: Orders
+model Order {
+  id BigInt @id @default(autoincrement())
+  /// ST-2026-12-00031
+  orderNumber String @unique @db.VarChar(20) @map("order_number")
+  userId BigInt @map("user_id")
+  status OrderStatus @default(pending_payment)
+  /// only a pointer to the saved address. The copy below is what counts
+  addressId BigInt? @map("address_id")
+  shipName String @db.VarChar(120) @map("ship_name")
+  shipPhone String @db.VarChar(15) @map("ship_phone")
+  shipLine1 String @db.VarChar(200) @map("ship_line1")
+  shipLine2 String? @db.VarChar(200) @map("ship_line2")
+  shipLandmark String? @db.VarChar(120) @map("ship_landmark")
+  shipCity String @db.VarChar(80) @map("ship_city")
+  shipState String @db.VarChar(80) @map("ship_state")
+  shipPincode String @db.Char(6) @map("ship_pincode")
+  /// copied from the billing address
+  billingCompany String? @db.VarChar(150) @map("billing_company")
+  billingGstin String? @db.Char(15) @map("billing_gstin")
+  deliveryDate DateTime @db.Date @map("delivery_date")
+  deliverySlotId BigInt @map("delivery_slot_id")
+  /// copy of the slot name
+  deliverySlotName String @db.VarChar(80) @map("delivery_slot_name")
+  deliveryChargePaise Int @default(0) @map("delivery_charge_paise")
+  couponId BigInt? @map("coupon_id")
+  /// copy of the code used
+  couponCode String? @db.VarChar(40) @map("coupon_code")
+  /// sum of line subtotals, before add-ons, discount and GST
+  subtotalPaise Int @map("subtotal_paise")
+  addonsPaise Int @default(0) @map("addons_paise")
+  discountPaise Int @default(0) @map("discount_paise")
+  gstPaise Int @map("gst_paise")
+  /// what the customer pays
+  totalPaise Int @map("total_paise")
+  /// the time the order was placed
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  deliverySlot DeliverySlot @relation(fields: [deliverySlotId], references: [id], onDelete: Restrict)
+  coupon Coupon? @relation(fields: [couponId], references: [id], onDelete: Restrict)
+  address Address? @relation(fields: [addressId], references: [id], onDelete: SetNull)
+  couponUsages CouponUsage[]
+  orderItems OrderItem[]
+  orderStatusHistory OrderStatusHistory[]
+  invoice Invoice?
+  payments Payment[]
+  emailLogs EmailLog[]
+  @@index([userId, createdAt], map: "ix_orders_user_date")
+  @@index([status, createdAt], map: "ix_orders_status_date")
+  @@index([createdAt])
+  @@index([addressId])
+  @@index([deliverySlotId])
+  @@index([couponId])
+  @@map("orders")
+}
+
+/// Module: Orders
+model OrderItem {
+  id BigInt @id @default(autoincrement())
+  orderId BigInt @map("order_id")
+  /// pointer for reorder only
+  variantId BigInt @map("variant_id")
+  /// category at order time, so sales reports stay stable
+  categoryId BigInt @map("category_id")
+  /// copy
+  productName String @db.VarChar(200) @map("product_name")
+  /// copy, e.g. Navy / 350ml
+  variantLabel String @db.VarChar(120) @map("variant_label")
+  /// copy
+  sku String @db.VarChar(60)
+  quantity Int
+  /// price paid per piece, before GST
+  unitPricePaise Int @map("unit_price_paise")
+  mrpPaise Int @map("mrp_paise")
+  /// unit price x quantity
+  lineSubtotalPaise Int @map("line_subtotal_paise")
+  addonsPaise Int @default(0) @map("addons_paise")
+  /// this line's share of the coupon
+  discountPaise Int @default(0) @map("discount_paise")
+  /// subtotal + add-ons - discount
+  taxablePaise Int @map("taxable_paise")
+  /// copy of the rate: 1800 = 18%
+  gstRateBps Int @map("gst_rate_bps")
+  gstPaise Int @map("gst_paise")
+  /// taxable + GST
+  lineTotalPaise Int @map("line_total_paise")
+  artworkFileId BigInt? @map("artwork_file_id")
+  personalMessage String? @db.Text @map("personal_message")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  variant Variant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  artworkFile UploadedFile? @relation(fields: [artworkFileId], references: [id], onDelete: Restrict)
+  orderItemAddons OrderItemAddon[]
+  artworkProofs ArtworkProof[]
+  @@index([orderId])
+  @@index([variantId])
+  @@index([categoryId])
+  @@index([artworkFileId])
+  @@map("order_items")
+}
+
+/// Module: Orders
+model OrderItemAddon {
+  id BigInt @id @default(autoincrement())
+  orderItemId BigInt @map("order_item_id")
+  addonId BigInt @map("addon_id")
+  /// copy
+  addonName String @db.VarChar(100) @map("addon_name")
+  /// copy
+  pricePaise Int @map("price_paise")
+  /// message card text
+  message String? @db.Text
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  orderItem OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+  addon Addon @relation(fields: [addonId], references: [id], onDelete: Restrict)
+  @@unique([orderItemId, addonId])
+  @@index([addonId])
+  @@map("order_item_addons")
+}
+
+/// Module: Orders
+model OrderStatusHistory {
+  id BigInt @id @default(autoincrement())
+  orderId BigInt @map("order_id")
+  /// null for the first row
+  fromStatus OrderStatus? @map("from_status")
+  toStatus OrderStatus @map("to_status")
+  /// null = the system did it
+  changedByUserId BigInt? @map("changed_by_user_id")
+  note String? @db.VarChar(300)
+  /// the time of the change. Rows are only ever added
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  changedByUser User? @relation(fields: [changedByUserId], references: [id], onDelete: Restrict)
+  @@index([orderId, createdAt])
+  @@index([changedByUserId])
+  @@map("order_status_history")
+}
+
+/// Module: Orders
+model Invoice {
+  id BigInt @id @default(autoincrement())
+  orderId BigInt @unique @map("order_id")
+  invoiceNumber String @unique @db.VarChar(30) @map("invoice_number")
+  issuedAt DateTime @map("issued_at")
+  billingCompany String? @db.VarChar(150) @map("billing_company")
+  billingGstin String? @db.Char(15) @map("billing_gstin")
+  taxablePaise Int @map("taxable_paise")
+  gstPaise Int @map("gst_paise")
+  totalPaise Int @map("total_paise")
+  pdfStorageKey String? @db.VarChar(300) @map("pdf_storage_key")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  @@map("invoices")
+}
+
+/// Module: Payments
+model Payment {
+  id BigInt @id @default(autoincrement())
+  orderId BigInt @map("order_id")
+  /// razorpay, phonepe...
+  gateway String @db.VarChar(30)
+  gatewayOrderId String @db.VarChar(100) @map("gateway_order_id")
+  /// null until the gateway reports a payment
+  gatewayTxnId String? @db.VarChar(100) @map("gateway_txn_id")
+  status PaymentStatus @default(created)
+  amountPaise Int @map("amount_paise")
+  refundedPaise Int @default(0) @map("refunded_paise")
+  /// upi, card, netbanking. No card details are ever stored
+  method String? @db.VarChar(30)
+  failureReason String? @db.VarChar(200) @map("failure_reason")
+  paidAt DateTime? @map("paid_at")
+  /// the raw callback, for audit
+  webhookPayload Json? @map("webhook_payload")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  @@unique([gateway, gatewayTxnId])
+  @@index([orderId])
+  @@index([gatewayOrderId])
+  @@index([status, createdAt])
+  @@map("payments")
+}
+
+/// Module: Artwork proofs
+model ArtworkProof {
+  id BigInt @id @default(autoincrement())
+  orderItemId BigInt @map("order_item_id")
+  /// a new version after each change request
+  version Int @default(1)
+  fileId BigInt @map("file_id")
+  status ProofStatus @default(sent)
+  customerComment String? @db.Text @map("customer_comment")
+  /// the admin who sent it
+  sentByUserId BigInt @map("sent_by_user_id")
+  respondedAt DateTime? @map("responded_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  orderItem OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+  file UploadedFile @relation(fields: [fileId], references: [id], onDelete: Restrict)
+  sentByUser User @relation(fields: [sentByUserId], references: [id], onDelete: Restrict)
+  @@unique([orderItemId, version])
+  @@index([fileId])
+  @@index([sentByUserId])
+  @@index([status, createdAt])
+  @@map("artwork_proofs")
+}
+
+/// Module: Notifications
+model EmailLog {
+  id BigInt @id @default(autoincrement())
+  userId BigInt? @map("user_id")
+  orderId BigInt? @map("order_id")
+  toEmail String @db.VarChar(255) @map("to_email")
+  /// order_confirmation, proof_ready...
+  template String @db.VarChar(60)
+  subject String @db.VarChar(200)
+  status EmailStatus @default(queued)
+  attempts Int @default(0)
+  lastError String? @db.VarChar(300) @map("last_error")
+  sentAt DateTime? @map("sent_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  user User? @relation(fields: [userId], references: [id], onDelete: Restrict)
+  order Order? @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  @@index([userId])
+  @@index([orderId])
+  @@index([status, createdAt])
+  @@map("email_logs")
+}
+
+/// Module: Support
+model Enquiry {
+  id BigInt @id @default(autoincrement())
+  /// null when not logged in
+  userId BigInt? @map("user_id")
+  name String @db.VarChar(120)
+  email String @db.VarChar(255)
+  phone String? @db.VarChar(15)
+  company String? @db.VarChar(150)
+  message String @db.Text
+  status EnquiryStatus @default(open)
+  handledByUserId BigInt? @map("handled_by_user_id")
+  handledAt DateTime? @map("handled_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  user User? @relation("Enquiry_user", fields: [userId], references: [id], onDelete: Restrict)
+  handledByUser User? @relation("Enquiry_handledByUser", fields: [handledByUserId], references: [id], onDelete: Restrict)
+  @@index([userId])
+  @@index([handledByUserId])
+  @@index([status, createdAt])
+  @@map("enquiries")
+}
+
+/// Module: Support
+model NewsletterSubscriber {
+  id BigInt @id @default(autoincrement())
+  email String @unique @db.VarChar(255)
+  status SubscriberStatus @default(subscribed)
+  unsubscribeToken String @unique @db.Char(64) @map("unsubscribe_token")
+  subscribedAt DateTime @default(now()) @map("subscribed_at")
+  unsubscribedAt DateTime? @map("unsubscribed_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  @@map("newsletter_subscribers")
+}
+
