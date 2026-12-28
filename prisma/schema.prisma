@@ -7,13 +7,8 @@ generator client {
   output   = "../generated/prisma"
 }
 
-generator client {
-  provider = "prisma-client-js"
-}
-
 datasource db {
   provider = "mysql"
-
 }
 
 enum UserRole {
@@ -230,7 +225,7 @@ model Product {
   fulfilment FulfilmentType
   /// cached lowest tier price for the Category page sort. Source of truth is price_tiers
   fromPricePaise Int? @map("from_price_paise")
-  /// Home page Featured gifts
+  /// Home page Bestsellers
   isFeatured Boolean @default(false) @map("is_featured")
   isActive Boolean @default(true) @map("is_active")
   createdAt DateTime @default(now()) @map("created_at")
